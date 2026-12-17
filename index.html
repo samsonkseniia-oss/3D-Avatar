@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Пандора 3D — Реалистичный прототип</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      overflow: hidden;
+      background: #030a10;
+      color: #e6fffa;
+      font-family: system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .pill {
+      background: rgba(5, 18, 28, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      backdrop-filter: blur(6px);
+    }
+
+    #settingsToggle {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 20;
+      background: rgba(14, 116, 144, 0.85);
+      color: #ecfeff;
+      border: 1px solid #38bdf8;
+      border-radius: 10px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #settingsToggle:hover { background: #0284c7; }
+
+    #settingsPanel {
+      position: fixed;
+      top: 56px;
+      right: 14px;
+      width: 260px;
+      z-index: 20;
+      background: rgba(5, 18, 28, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 12px;
+      padding: 14px;
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 13px;
+      backdrop-filter: blur(8px);
+    }
+    #settingsPanel.open { display: flex; }
+    .setting-row { display: flex; flex-direction: column; gap: 4px; }
+    .setting-label { display: flex; justify-content: space-between; color: #bae6fd; }
+    input[type="range"] { width: 100%; accent-color: #22d3ee; cursor: pointer; }
+
+    #hint {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(5, 18, 28, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 10px;
+      padding: 7px 14px;
+      font-size: 12px;
+      color: #99f6e4;
+      text-align: center;
+      pointer-events: none;
+      max-width: 94vw;
+      backdrop-filter: blur(6px);
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="pill">Режим: <span id="modeLabel">Ходьба</span> (F)</div>
+    <div class="pill">FPS: <span id="fpsLabel">60</span></div>
+    <div class="pill">Высота: <span id="altLabel">0.0</span> м</div>
+    <div class="pill">Объектов: <span id="visLabel">0</span></div>
+  </div>
+
+  <button id="settingsToggle">Настройки</button>
+
+  <div id="settingsPanel">
+    <div class="setting-row">
+      <div class="setting-label"><span>Чувствительность мыши</span><span id="sensVal">1.0</span></div>
+      <input id="sensSlider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span>Скорость ходьбы</span><span id="walkVal">9.0</span></div>
+      <input id="walkSlider" type="range" min="3" max="18" step="0.5" value="9.0" />
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span>Скорость полёта</span><span id="flyVal">18.0</span></div>
+      <input id="flySlider" type="range" min="6" max="36" step="1" value="18.0" />
+    </div>
+  </div>
+
+  <div id="hint">
+    WASD — движение &nbsp;|&nbsp; Мышь — обзор (клик или перетаскивание) &nbsp;|&nbsp; Space — прыжок / подъём &nbsp;|&nbsp; C — спуск &nbsp;|&nbsp; Shift — ускорение &nbsp;|&nbsp; F — полёт
+  </div>
+
+  <canvas id="scene"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d");
+
+      const modeLabel = document.getElementById("modeLabel");
+      const fpsLabel = document.getElementById("fpsLabel");
+      const altLabel = document.getElementById("altLabel");
+      const visLabel = document.getElementById("visLabel");
+      const settingsToggle = document.getElementById("settingsToggle");
+      const settingsPanel = document.getElementById("settingsPanel");
+
+      const config = {
+        mouseSensitivity: 1.0,
+        walkSpeed: 9.0,
+        flySpeed: 18.0,
+        sprintMultiplier: 1.75,
+        cullDistance: 95
+      };
+
+      function bindSlider(id, valId, key) {
+        const el = document.getElementById(id);
+        const out = document.getElementById(valId);
+        el.addEventListener("input", function () {
+          config[key] = parseFloat(el.value);
+          out.textContent = config[key].toFixed(1);
+        });
+      }
+      bindSlider("sensSlider", "sensVal", "mouseSensitivity");
+      bindSlider("walkSlider", "walkVal", "walkSpeed");
+      bindSlider("flySlider", "flyVal", "flySpeed");
+
+      settingsToggle.addEventListener("click", function (e) {
+        e.stopPropagation();
+        settingsPanel.classList.toggle("open");
+      });
+      settingsPanel.addEventListener("mousedown", function (e) { e.stopPropagation(); });
+
+      let width = 0, height = 0;
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      // --- Состояние игрока и камеры ---
+      const avatar = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, radius: 0.6 };
+      const cam = { x: 0, y: 4, z: 8, yaw: 0, pitch: 0.22 };
+      let isFlying = false;
+      let isGrounded = true;
+      let walkCycle = 0;
+
+      const keys = {};
+      let isDragging = false;
+      let lastX = 0, lastY = 0;
+
+      window.addEventListener("keydown", function (e) {
+        const code = e.code;
+        if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(code) !== -1) {
+          e.preventDefault();
+        }
+        if (!e.repeat && code === "KeyF") {
+          isFlying = !isFlying;
+          modeLabel.textContent = isFlying ? "Полёт" : "Ходьба";
+          if (isFlying && avatar.y < 1.5) {
+            avatar.y = 1.5;
+            avatar.vy = 0;
+            isGrounded = false;
+          }
+        }
+        if (!e.repeat && code === "Space" && !isFlying && isGrounded) {
+          avatar.vy = 8.0;
+          isGrounded = false;
+        }
+        keys[code] = true;
+      });
+      window.addEventListener("keyup", function (e) { keys[e.code] = false; });
+
+      canvas.addEventListener("mousedown", function (e) {
+        if (e.button !== 0) return;
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+          try { canvas.requestPointerLock(); } catch (_) {}
+        }
+      });
+      window.addEventListener("mouseup", function () { isDragging = false; });
+
+      window.addEventListener("mousemove", function (e) {
+        let dx = 0, dy = 0;
+        if (document.pointerLockElement === canvas) {
+          dx = e.movementX || 0;
+          dy
+
